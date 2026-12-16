@@ -19,7 +19,7 @@ async def test_full_reconciliation_run():
         files = [
             ("files", (p.name, p.read_bytes()))
             for p in sorted(SAMPLE.rglob("*"))
-            if p.is_file() and "drifted" not in p.name
+            if p.is_file() and "drifted" not in p.name and "enterprise" not in str(p)
         ]
         run_id = (await c.post("/reconcile", files=files)).json()["run_id"]
 
@@ -36,6 +36,29 @@ async def test_full_reconciliation_run():
         assert len(data["quarantined"]) == 3     # faded + both sides of BREW anomaly
         assert any(l["kind"] == "anomaly" for l in data["links"])
         assert data["total_posted_amount"] in ("1720.0", "1720.00", "1720")
+
+
+async def test_enterprise_3way_reconciliation_run():
+    """End-to-end Enterprise 3-Way AP test over sample_data/enterprise/."""
+    transport = ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        ent_dir = SAMPLE / "enterprise"
+        files = [("files", (p.name, p.read_bytes())) for p in sorted(ent_dir.iterdir()) if p.is_file()]
+        run_id = (await c.post("/reconcile", files=files)).json()["run_id"]
+
+        events_seen = set()
+        async with c.stream("GET", f"/events/{run_id}") as stream:
+            async for line in stream.aiter_lines():
+                if line.startswith("event:"):
+                    events_seen.add(line.split(":", 1)[1].strip())
+                if "run.completed" in line:
+                    break
+
+        assert "run.completed" in events_seen
+        data = (await c.get(f"/runs/{run_id}")).json()
+        assert data["documents"] == len(files)
+        assert len(data["clusters"]) >= 1
+        assert len(data["investigations"]) >= 1
 
 
 async def test_quarantine_suggestions_and_resolution():

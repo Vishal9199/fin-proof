@@ -153,3 +153,169 @@ def test_investigator_batch_settlement():
     assert inv.status == "RESOLVED_AUTONOMOUSLY"
     assert "Consolidated Batch Settlement" in (inv.proven_root_cause or "")
     assert len(inv.reasoning_steps) >= 3
+
+
+async def test_live_react_investigator_loop(monkeypatch):
+    """Prove the live ReAct loop actually invokes an LLM provider, executes
+    deterministic Decimal tools, feeds observations back, and emits trace spans."""
+    import json
+    from app.providers.base import LLMProvider, LLMResponse
+    from app.events import bus
+
+    prompts_seen: list[str] = []
+    turns = [
+        json.dumps({
+            "thought": "Variance is 2000 on 100000 gross; checking Section 194C TDS.",
+            "action": "calculate_tax_withholding",
+            "args": {"gross_amount": "100000.00", "section": "194C", "is_corporate": True},
+        }),
+        json.dumps({
+            "thought": "Tool confirmed 2000.00 TDS under Section 194C matches the break.",
+            "action": "FINISH",
+            "args": {
+                "status": "RESOLVED_AUTONOMOUSLY",
+                "proven_root_cause": "Section 194C 2% TDS withholding verified via tool.",
+                "dr_account": "TDS Receivable",
+                "cr_account": "Accounts Payable / Acme",
+                "adjustment_amount": "2000.00",
+                "narration": "TDS 194C confirmed",
+            },
+        }),
+    ]
+
+    class FakeReActProvider(LLMProvider):
+        id = "fake"
+
+        async def complete(self, *, model, prompt, system=None, max_tokens=512) -> LLMResponse:
+            prompts_seen.append(prompt)
+            reply = turns[len(prompts_seen) - 1]
+            return LLMResponse(text=reply, input_tokens=120, output_tokens=45, model=model)
+
+    class FakeRuntime:
+        mock_mode = False
+        active_deep_model = "gpt-4o"
+        active_fast_model = "gpt-4o-mini"
+
+        def build_provider(self):
+            return FakeReActProvider()
+
+    monkeypatch.setattr("app.agents.investigator.get_runtime", lambda: FakeRuntime())
+
+    trace_events = []
+    orig_publish = bus.publish
+
+    async def capture_publish(run_id, event_type, data):
+        if event_type == "trace":
+            trace_events.append(data)
+        return await orig_publish(run_id, event_type, data)
+
+    monkeypatch.setattr(bus, "publish", capture_publish)
+
+    streamed = []
+    async def on_step(step):
+        streamed.append(step)
+
+    q_txn = Transaction(
+        id="txn_tds_break",
+        source_doc="Bank.csv",
+        source_type="bank_csv",
+        merchant="Acme Services",
+        amount=Decimal("98000.00"),
+        txn_date=datetime.date(2026, 5, 10),
+        state=TxnState.QUARANTINE,
+        quarantine_reason="Paid 98000 vs 100000 invoice",
+        discrepancy={"what": "Short payment by 2000", "delta": "2000.00"},
+    )
+    inv = await ForensicInvestigatorAgent().investigate_async(
+        q_txn, [q_txn], run_id="run_react_test", on_step=on_step
+    )
+
+    assert len(prompts_seen) == 2
+    # Turn 2 prompt must contain the exact Decimal tool observation from Turn 1
+    assert '"tds_withheld": "2000.00"' in prompts_seen[1]
+    assert inv.status == "RESOLVED_AUTONOMOUSLY"
+    assert "194C" in (inv.proven_root_cause or "")
+    assert inv.tool_calls[0].tool_name == "calculate_tax_withholding"
+    assert len(streamed) == 2
+    assert len(trace_events) == 2
+    assert trace_events[0]["tokens_in"] == 120
+    assert trace_events[0]["usd_cost"] > 0
+
+
+async def test_live_react_fallback_on_bad_json(monkeypatch):
+    """Malformed LLM output degrades gracefully to deterministic verification."""
+    from app.providers.base import LLMProvider, LLMResponse
+
+    class BrokenProvider(LLMProvider):
+        id = "broken"
+
+        async def complete(self, *, model, prompt, system=None, max_tokens=512) -> LLMResponse:
+            return LLMResponse(text="not valid json at all", input_tokens=10, output_tokens=5, model=model)
+
+    class FakeRuntime:
+        mock_mode = False
+        active_deep_model = "gpt-4o"
+
+        def build_provider(self):
+            return BrokenProvider()
+
+    monkeypatch.setattr("app.agents.investigator.get_runtime", lambda: FakeRuntime())
+
+    q_txn = Transaction(
+        id="txn_fallback",
+        source_doc="Bank.csv",
+        source_type="bank_csv",
+        merchant="Vendor Corp",
+        amount=Decimal("98000.00"),
+        txn_date=datetime.date(2026, 5, 10),
+        state=TxnState.QUARANTINE,
+        discrepancy={"delta": "2000.00"},
+    )
+    inv = await ForensicInvestigatorAgent().investigate_async(q_txn, [q_txn])
+    assert inv.status == "RESOLVED_AUTONOMOUSLY"
+    assert "194C" in (inv.proven_root_cause or "")
+
+
+async def test_live_dispute_agent_synthesizes_letter(monkeypatch):
+    """DisputeRemediationAgent preserves exact Decimal GST math while synthesizing
+    the formal recovery letter via live LLM."""
+    from app.providers.base import LLMProvider, LLMResponse
+
+    class FakeLetterProvider(LLMProvider):
+        id = "fake"
+
+        async def complete(self, *, model, prompt, system=None, max_tokens=512) -> LLMResponse:
+            assert "11800.00" in prompt
+            return LLMResponse(
+                text="STATUTORY DEMAND: Debit Note issued for ₹11800.00 under CGST Sec 34(1).",
+                input_tokens=80,
+                output_tokens=20,
+                model=model,
+            )
+
+    class FakeRuntime:
+        mock_mode = False
+        active_fast_model = "gpt-4o-mini"
+
+        def build_provider(self):
+            return FakeLetterProvider()
+
+    monkeypatch.setattr("app.agents.dispute_agent.get_runtime", lambda: FakeRuntime())
+
+    inv = ForensicInvestigatorAgent().investigate(
+        Transaction(
+            id="txn_short",
+            source_doc="INV.pdf",
+            source_type="tax_invoice",
+            merchant="Apex Hardware",
+            amount=Decimal("50000.00"),
+            txn_date=datetime.date(2026, 5, 1),
+            state=TxnState.QUARANTINE,
+            quarantine_reason="Short shipment 2 units",
+            discrepancy={"what": "Short shipment 2 units", "delta": "11800.00"},
+        ),
+        [],
+    )
+    out = await DisputeRemediationAgent().remediate_async(inv, invoice_ref="INV-1", po_ref="PO-1")
+    assert out.debit_note_draft["financial_breakdown"]["taxable_value"] == "10000.00"
+    assert "STATUTORY DEMAND" in out.debit_note_draft["recovery_notice_letter"]

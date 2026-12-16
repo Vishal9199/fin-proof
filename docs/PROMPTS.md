@@ -166,6 +166,8 @@ Return ONLY a JSON array of plain numbers.
 | 6 | Statement amount recheck | **deep** | number array | Read 2 (amounts only) |
 | 7 | Quarantine resolution suggestion | fast | JSON (`explanation` + `actions[]`) | Advisory — human decides |
 | 8 | Conversational ledger query | fast | JSON (`answer` + optional `chart`) | Single-shot Q&A |
+| 9 | Forensic ReAct break investigator | **deep** | JSON (`thought`, `action`, `args`) | Multi-turn tool calling (max 5) |
+| 10 | Statutory dispute recovery notice | fast | Plain-text legal notice | Cites ALU-verified GST figures |
 
 ---
 
@@ -253,3 +255,51 @@ Respond ONLY as JSON:
 - Asking the model to return Chart.js config — too brittle; schema changes between
   library versions break the response.
 - Embedding SVG in the response — XSS risk; CSS bars are safe by construction.
+
+---
+
+## Prompt 9 — Forensic Investigator ReAct Loop (`_REACT_SYSTEM_PROMPT`)
+
+Located in `backend/app/agents/investigator.py`:
+
+```
+You are ForensicInvestigatorAgent, an autonomous enterprise financial auditor.
+Investigate the quarantined reconciliation break by selecting deterministic arithmetic tools.
+NEVER do mental arithmetic to confirm a match — always call a tool first, inspect the Observation, and ONLY then call FINISH.
+
+Available tools:
+1. calculate_tax_withholding: {"gross_amount": "<number>", "section": "194C"|"194J"|"194I"|"194Q"|"GST_TDS", "is_corporate": true|false}
+2. evaluate_contract_terms: {"invoice_amount": "<number>", "invoice_date": "YYYY-MM-DD", "payment_date": "YYYY-MM-DD", "discount_term": "2/10 net 30"}
+3. solve_subset_sum: {"target_amount": "<number>"}
+4. FINISH: {"status": "RESOLVED_AUTONOMOUSLY"|"DISPUTE_RECOVERY_TRIGGERED"|"UNRESOLVED_REQUIRES_HITL", "proven_root_cause": "<concise root cause>", ...}
+
+Respond ONLY with a single JSON object:
+{"thought": "<reasoning for this step>", "action": "<tool_name_or_FINISH>", "args": { ... }}
+```
+
+**Why this design:**
+- **Neurosymbolic tool boundary** — The LLM decides *which* hypothesis to test (TDS Section 194C/194J, 2/10 net 30 cash discount, or subset-sum batch settlement), while Python computes exact `Decimal` arithmetic (`0.00` float tolerance) inside `backend/app/agents/tools.py`.
+- **In-context institutional memory** — Prior human resolutions stored in `backend/app/vendor_memory.py` are retrieved via `find_vendor_rule()` and injected into the break context so the agent converges in fewer turns.
+- **Bounded horizon & graceful fallback** — Capped at `MAX_REACT_STEPS = 5` (`max_tokens=280` per turn); every turn logs a trace span via `emit_trace()`. In mock mode or on malformed JSON/API error, the deterministic rule cascade takes over seamlessly.
+
+---
+
+## Prompt 10 — Statutory GST Sec 34 Recovery Notice (`DisputeRemediationAgent`)
+
+Located in `backend/app/agents/dispute_agent.py`:
+
+```
+You are a corporate legal & tax compliance specialist. Draft a concise, formal commercial
+recovery notice citing ONLY the verified figures below (do NOT invent numbers or dates).
+
+Debit Note: {debit_note_number} | Date: {date_of_issue}
+Vendor: {vendor_merchant}
+Purchase Order: {po_ref} | Tax Invoice: {invoice_ref}
+Finding: {proven_root_cause}
+Total Debit: ₹{total_debit_amount} (Taxable: ₹{taxable_value}, CGST 9%: ₹{cgst_rate_9pct}, SGST 9%: ₹{sgst_rate_9pct})
+Statute: CGST Act 2017 Section 34(1), Rule 53, and Section 16(2) ITC reversal.
+Write ONLY the formal letter body.
+```
+
+**Why this design:**
+- **Math-before-prose invariant** — `draft_statutory_debit_note()` computes exact 18% GST (`9% CGST + 9% SGST`) split with `ROUND_HALF_UP` *before* invoking the fast LLM (`max_tokens=450`), ensuring the legal notice can never miscalculate statutory taxes.

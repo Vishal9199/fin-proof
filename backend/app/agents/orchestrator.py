@@ -56,44 +56,36 @@ async def run_agentic_investigation_swarm(
     log.info("agent swarm: launching investigation for %d breaks in run %s", len(items_to_investigate), run_id)
 
     for item, ref_no, source_doc in items_to_investigate:
-        # Run investigator
-        inv = investigator.investigate(item, all_transactions)
+        item_id = getattr(item, "id", None) or getattr(item, "cluster_id", "")
+        item_vendor = getattr(item, "merchant", None) or getattr(item, "vendor_merchant", "Unknown")
+        inv_id = f"INV-FORENSIC-{item_id[-6:].upper()}"
 
-        # Stream reasoning steps to the SSE bus
-        for step in inv.reasoning_steps:
+        async def _stream_step(step, _inv_id=inv_id, _bid=item_id, _vendor=item_vendor):
             await bus.publish(run_id, "agent.reasoning", {
-                "investigation_id": inv.investigation_id,
-                "break_id": inv.break_id,
-                "vendor_merchant": inv.vendor_merchant,
+                "investigation_id": _inv_id,
+                "break_id": _bid,
+                "vendor_merchant": _vendor,
                 "agent_name": step.agent_name,
                 "thought": step.thought,
                 "action": step.action,
                 "observation": step.observation,
                 "timestamp": step.timestamp,
             })
-            # Small yield for smooth SSE streaming delivery
             await asyncio.sleep(0.02)
+
+        inv = await investigator.investigate_async(
+            item, all_transactions, run_id=run_id, on_step=_stream_step,
+        )
 
         # If dispute remediation is indicated, route to DisputeRemediationAgent
         if inv.status == "DISPUTE_RECOVERY_TRIGGERED":
-            inv = dispute_agent.remediate(
+            inv = await dispute_agent.remediate_async(
                 inv,
                 invoice_ref=ref_no or f"INV-REF-{inv.break_id[-4:]}",
                 po_ref=f"PO-REF-{inv.break_id[-4:]}",
+                run_id=run_id,
+                on_step=_stream_step,
             )
-            # Stream the dispute agent's reasoning steps
-            for step in inv.reasoning_steps[-2:]:
-                await bus.publish(run_id, "agent.reasoning", {
-                    "investigation_id": inv.investigation_id,
-                    "break_id": inv.break_id,
-                    "vendor_merchant": inv.vendor_merchant,
-                    "agent_name": step.agent_name,
-                    "thought": step.thought,
-                    "action": step.action,
-                    "observation": step.observation,
-                    "timestamp": step.timestamp,
-                })
-                await asyncio.sleep(0.02)
 
         # Attach to the transaction if break_item is a Transaction
         if isinstance(item, Transaction):

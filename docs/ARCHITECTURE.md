@@ -104,19 +104,23 @@ flowchart TB
     ORCH -->|fuzzy match| RECON[Reconciliation engine · RapidFuzz]
     RECON -->|conflict| QSTORE
     RECON -->|clean| POSTED[(Posted ledger ✅)]
+    QSTORE --> SWARM[ReAct Swarm · Investigator + Dispute Agent + Decimal ALU Tools]
+    SWARM -.reasoning + tool spans.-> SSE
 
     subgraph Obs["📊 AgentOps"]
         TRACE[Tracer + eval scorer] -.instruments.- VIS
         TRACE -.instruments.- RECON
         TRACE -.instruments.- ORCH
+        TRACE -.instruments.- SWARM
         TRACE --> SSE
     end
 ```
 
 **Data flow in one sentence:** upload → type-routed **parallel** extraction →
-self-verification gate → fan-in to canonical store → reconciliation → state
-machine routes each transaction to POSTED or QUARANTINE → every hop emitted as a
-trace event to the dashboard.
+self-verification gate → fan-in to canonical store → 3-way reconciliation →
+bounded ReAct investigation swarm (`investigator.py` + `dispute_agent.py`) →
+state machine routes each transaction to POSTED or QUARANTINE → every hop
+emitted as a trace event to the dashboard.
 
 ### 2.1 Deterministic vs. Non-Deterministic Agents
 

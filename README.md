@@ -15,7 +15,7 @@ _The LLM proposes; deterministic code disposes._
 [![Live Demo](https://img.shields.io/badge/live%20demo-online-brightgreen?logo=render&logoColor=white)](https://fin-proof.onrender.com)
 [![Demo video](https://img.shields.io/badge/demo-90s%20walkthrough-ff4438)](https://fin-proof.onrender.com/fin-proof-demo.webp)
 [![CI](https://github.com/Vishal9199/fin-proof/actions/workflows/ci.yml/badge.svg)](https://github.com/Vishal9199/fin-proof/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-80%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-92%20passing-brightgreen)
 ![Eval gates](https://img.shields.io/badge/eval%20gates-PASS-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.13-blue)
 ![Providers](https://img.shields.io/badge/models-Claude%20%C2%B7%20Gemini%20%C2%B7%20GPT%20%C2%B7%20Mock-7c3aed)
@@ -98,7 +98,7 @@ what real-world agentic AI looks like when it touches money:
 | **Principle** | The LLM proposes; deterministic code disposes — no number is POSTED unless it can be proven |
 | **Stack** | FastAPI · LangGraph · Pandera · RapidFuzz · Pydantic · vanilla-JS dashboard (no build) |
 | **Models** | Anthropic Claude · Google Gemini · OpenAI GPT · deterministic Mock — switchable live from the dashboard |
-| **Tests / evals** | `80` passing · `5` gated eval metrics (safety gate = quarantine recall ≥ 1.0) |
+| **Tests / evals** | `92` passing · `5` gated eval metrics (safety gate = quarantine recall ≥ 1.0) |
 | **AI UX** | AI Quarantine Advisor (inline resolution) · AI Ledger Chat (query chips + CSS bar charts) |
 | **Run anywhere** | Boots to mock mode: no API key, no network, deterministic every time |
 | **Deploy** | One image, one origin → deployed on Render (Cloud Run ready) |
@@ -128,9 +128,11 @@ what real-world agentic AI looks like when it touches money:
 ```
 
 The orchestration is a **LangGraph state machine** —
-`EXTRACTED → VERIFIED → MATCHED → (conflict → QUARANTINE) → POSTED` — which gives
-us checkpointing, replay, and a free audit trail. Full design, diagrams, scale
-math, and trade-offs live in **[ARCHITECTURE.md](./docs/ARCHITECTURE.md)**.
+`verify → reconcile → investigate (ReAct Swarm) → post → enrich` — which gives
+us checkpointing, replay, and an auditable trail across deterministic `Decimal`
+ALU tools and live LLM reasoning. Full design, diagrams, scale math, and
+trade-offs live in **[ARCHITECTURE.md](./docs/ARCHITECTURE.md)** (and the
+certification rubric walkthrough in **[CERTIFICATION_GUIDE.md](./docs/CERTIFICATION_GUIDE.md)**).
 
 ## ⚡ Quickstart
 
@@ -157,7 +159,7 @@ uvicorn app.main:app --port 8000
 ```bash
 # Prove correctness without a server — deterministic, no API key:
 cd backend
-pytest -q                      # unit + end-to-end + provider + eval gates (80 tests)
+pytest -q                      # unit + end-to-end + provider + ReAct + eval gates (92 tests)
 python -m evals.run            # the gated eval scorecard
 python -m scripts.run_local    # offline terminal demo of the full pipeline
 ```
@@ -178,10 +180,11 @@ python -m scripts.run_local    # offline terminal demo of the full pipeline
 | Doc | Audience | What's inside |
 |---|---|---|
 | **[README.md](./README.md)** (you are here) | Everyone | The problem, the thesis, what makes it a system, quickstart |
-| **[USE_CASES.md](./docs/USE_CASES.md)** | Reviewers | 3 concrete use cases with sample inputs and expected outputs |
-| **[PROMPTS.md](./docs/PROMPTS.md)** | Reviewers | All 6 prompts, the self-consistency technique, and iteration history |
+| **[CERTIFICATION_GUIDE.md](./docs/CERTIFICATION_GUIDE.md)** | Reviewers | Rubric-to-code map, verification steps, scope rationale & interview Q&A |
+| **[USE_CASES.md](./docs/USE_CASES.md)** | Reviewers | Concrete use cases with sample inputs and expected golden outputs |
+| **[PROMPTS.md](./docs/PROMPTS.md)** | Reviewers | All 10 prompts explained — design rationale + ReAct tool-calling iterations |
 | **[AI_USAGE_JOURNAL.md](./docs/AI_USAGE_JOURNAL.md)** | Reviewers | How AI was used to *build* this project — tools, prompts, decisions |
-| **[REFLECTION.md](./docs/REFLECTION.md)** | Reviewers | What worked well, what I'd do differently, known limitations, roadmap |
+| **[REFLECTION.md](./docs/REFLECTION.md)** | Reviewers | What worked well, what I'd do differently, known limitations, honest scope note |
 | **[ARCHITECTURE.md](./docs/ARCHITECTURE.md)** | Tech Lead reviewers | Diagrams, the state machine, scale math, 8 failure modes + guardrails, evals, trade-offs, rejected alternatives |
 | **[API.md](./docs/API.md)** | Integrators | Every REST endpoint, the SSE event protocol, the runtime control plane, `curl` examples |
 | **[DEPLOY.md](./docs/DEPLOY.md)** | Operators | Deploy a live demo to Render or Cloud Run |
@@ -195,8 +198,9 @@ python -m scripts.run_local    # offline terminal demo of the full pipeline
 ```
 fin-proof/
 ├── docs/
-│   ├── USE_CASES.md           # 3 concrete use cases with inputs, outputs, and golden numbers
-│   ├── PROMPTS.md             # all 6 prompts explained — design rationale + iterations
+│   ├── CERTIFICATION_GUIDE.md # RDE certification rubric map + interview prep
+│   ├── USE_CASES.md           # concrete use cases with inputs, outputs, and golden numbers
+│   ├── PROMPTS.md             # all 10 prompts explained — design rationale + iterations
 │   ├── AI_USAGE_JOURNAL.md    # how AI was used to BUILD the project
 │   ├── REFLECTION.md          # what worked, what to improve, known limitations
 │   ├── ARCHITECTURE.md        # system design, diagrams, scale, trade-offs, failure modes
@@ -216,15 +220,17 @@ fin-proof/
 │   │   ├── schemas.py     # Pydantic canonical models (the contract)
 │   │   ├── runtime.py     # control plane: live provider/key/model selection (plug-and-play)
 │   │   ├── privacy.py     # PII redaction at the egress boundary (text → live provider)
+│   │   ├── vendor_memory.py # institutional active-learning rules from HITL resolutions
+│   │   ├── agents/        # ReAct ForensicInvestigator, DisputeRemediation & exact Decimal ALU tools
 │   │   ├── providers/     # uniform LLMProvider contract (text + vision/PDF attachments)
 │   │   ├── extraction/    # magic-byte router · vision/image · PDF lane · CSV/Pandera drift
-│   │   └── graph/         # LangGraph reconciliation state machine + fuzzy matching
+│   │   └── graph/         # LangGraph reconciliation state machine + 3-way matching
 │   ├── evals/             # golden dataset · metrics · gated scorecard (python -m evals.run)
-│   └── tests/             # unit + end-to-end + eval-gate regression tests
+│   └── tests/             # unit + end-to-end + ReAct + eval-gate regression tests
 ├── frontend/              # vanilla JS, no build step
 │   ├── index.html         # cinematic landing page (the submission front door)
-│   ├── app.html           # the live dashboard (grid · canvas · AgentOps)
-│   ├── landing.js/.css     # scroll/typing animations · tokens.css = shared design system
+│   ├── app.html           # Autonomous Agent War Room · Financial Ledger · Dispute Recovery
+│   ├── landing.js/.css    # scroll/typing animations · tokens.css = shared design system
 │   └── app.js · styles.css # dashboard logic + styles
 └── sample_data/           # a messy pile to reconcile
 ```

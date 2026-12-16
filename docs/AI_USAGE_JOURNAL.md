@@ -150,3 +150,14 @@ entries with expected state (POSTED/QUARANTINE) and expected links.
 | Code review | Claude | ProviderCapabilityError split, status-code helper |
 | Boilerplate | Copilot | Route signatures, schema definitions, fuzzy-match wiring |
 | Eval design | Claude | Golden dataset structure and metric definitions |
+
+---
+
+## Phase 6 — Autonomous ReAct Swarm, Token-onomics & War Room UI
+
+**Tools used:** Antigravity AI coding assistant (Gemini)
+
+### Iterative Engineering Decisions Driven by Review:
+1. **Closing the "Deterministic vs. True Agentic Loop" Gap:** Initial `investigator.py` used hardcoded rule ordering without invoking the configured LLM provider. Upgraded `investigate_async()` and `remediate_async()` to run a bounded JSON ReAct loop (`MAX_REACT_STEPS = 5`) via `LLMProvider.complete()` in live mode while preserving deterministic `Decimal` ALU tools (`tools.py`) and mock fallback.
+2. **Candidate Gross-Base Bug Caught by Unit Testing:** Added `test_live_react_fallback_on_bad_json` (`₹98,000` net wire with `₹2,000` TDS variance), which exposed that checking only `gross = amount` missed `gross = amount + variance` (`₹1,00,000`). Updated deterministic fallback to test both candidate bases.
+3. **War Room UX De-cluttering:** Replaced a cramped 3-column layout with a tabbed Operations Center (`Autonomous Agent War Room`, `Financial Ledger & Lifecycle Clusters`, `Dispute Recovery & Proof Dossiers`) streaming live pipeline step indicators and SSE `agent.reasoning` spans.

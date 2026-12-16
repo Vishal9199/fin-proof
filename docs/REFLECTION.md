@@ -47,16 +47,11 @@ calibrated against a labelled dataset. They work well for the golden test cases
 but might not generalise to edge cases (very short receipts, unusual formatting).
 A proper calibration dataset would make the thresholds defensible.
 
-### 3. Human review queue in the UI
-The QUARANTINE lane shows items and reasons but doesn't let a human approve or
-reject them in the interface. The pipeline is designed for human-in-the-loop, but
-the UI doesn't complete that loop. I'd build the Approve / Reject buttons in the
-first version if doing this again.
+### 3. Human review loop & interactive War Room
+In the initial prototype, the QUARANTINE lane only displayed flags without inline resolution controls. In subsequent iterations, we completed the full human-in-the-loop (HITL) control plane: inline **Approve / Reject** buttons, **✨ AI Suggest** actions, **Side-by-Side Evidence Diff Inspector**, **GST Section 34 Debit Notes**, and the **Autonomous Agent War Room** tab separating live AI swarm telemetry from financial ledger tables. If building again from scratch, I would prioritize the HITL resolution loop in v1 alongside extraction.
 
 ### 4. Database-backed state
-Runs are kept in an in-process dictionary. A restart loses all run history.
-For a real deployment, this would be a Postgres table (LangGraph has a built-in
-Postgres checkpointer that would handle this in one dependency change).
+Runs are kept in an in-process dictionary (with a temporary JSON file cache for run artifacts and vendor rules). A server restart clears active in-memory state. For a multi-replica production deployment, this would be replaced with Postgres (LangGraph's `PostgresSaver` checkpointer) and Redis Streams.
 
 ---
 
@@ -96,9 +91,14 @@ Postgres checkpointer that would handle this in one dependency change).
 
 ## Scope Note for Reviewers
 
-The project guide suggests 200–500 lines of code. FinProof is larger (~2,000
-lines) because it addresses the full trust stack: parallel extraction, schema
-validation, cross-source reconciliation, observability, and a production-ready
-provider abstraction. Each component is small and focused in isolation; the scope
-reflects deliberate depth, not padding. The mock mode, 80 tests, and eval
-scorecard ensure every line is exercised and every claim is verifiable.
+The certification job aid suggests 200–500 lines of code for a standalone script.
+FinProof has grown across deliberate iterations into a full modular system
+(`backend/app` ≈ 5,960 lines across extraction, providers, LangGraph, agents, and
+API; `backend/tests` ≈ 1,610 lines; `frontend` ≈ 4,410 lines) because trustworthy
+financial AI requires end-to-end verification: parallel ingestion, PII egress
+redaction, Pandera schema-drift firewalls, cross-source fuzzy matching, live
+ReAct tool-calling with deterministic Decimal guardrails, AgentOps tracing, and
+a zero-build interactive dashboard. Each module has a single, clear
+responsibility, and offline mock mode + automated tests + gated evals ensure
+every component can be inspected and run independently by reviewers. See
+`docs/CERTIFICATION_GUIDE.md` for a rubric-by-rubric walkthrough.
