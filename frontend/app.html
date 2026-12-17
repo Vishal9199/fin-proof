@@ -63,13 +63,22 @@
         <select id="cfg-provider"></select>
       </label>
 
-      <label class="field">
+      <label class="field" id="cfg-key-field">
         <span>API key <em id="cfg-key-status" class="key-status"></em></span>
         <div class="key-row">
           <input id="cfg-key" type="password" autocomplete="off" spellcheck="false" placeholder="paste API key…" />
           <button type="button" id="cfg-fetch" class="btn-ghost">Fetch models</button>
         </div>
         <a id="cfg-key-docs" class="field-hint" target="_blank" rel="noopener">Where do I get a key? ↗</a>
+      </label>
+
+      <label class="field hidden" id="cfg-base-url-field">
+        <span>Local Inference URL <small>air-gapped / no API key</small></span>
+        <div class="key-row">
+          <input id="cfg-base-url" type="url" autocomplete="off" spellcheck="false" placeholder="http://localhost:11434" />
+          <button type="button" id="cfg-fetch-local" class="btn-ghost">Scan local models</button>
+        </div>
+        <span class="field-hint" style="color: var(--muted);">Ollama: <code>http://localhost:11434</code> · LM Studio / vLLM: <code>http://localhost:1234/v1</code></span>
       </label>
 
       <div class="field-row">

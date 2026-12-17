@@ -22,6 +22,7 @@ from .base import (
 from .catalog import PROVIDER_IDS, PROVIDER_INFO, ProviderInfo, get_model_pricing
 from .google_provider import GoogleProvider
 from .mock_provider import MockProvider
+from .ollama_provider import OllamaProvider
 from .openai_provider import OpenAIProvider
 from .parsing import parse_receipt_text, parse_statement_text
 
@@ -29,21 +30,27 @@ _BUILDERS: dict[str, type[LLMProvider]] = {
     "anthropic": AnthropicProvider,
     "google": GoogleProvider,
     "openai": OpenAIProvider,
+    "ollama": OllamaProvider,
     "mock": MockProvider,
 }
 
 # Small bounded cache: provider clients are cheap, but reusing them avoids
 # reconstructing an HTTP client (and its connection pool) on every document.
-_CACHE: "OrderedDict[tuple[str, str], LLMProvider]" = OrderedDict()
+_CACHE: "OrderedDict[tuple[str, str, str], LLMProvider]" = OrderedDict()
 _CACHE_MAX = 16
 
 
-def build_provider(provider_id: str, api_key: str = "") -> LLMProvider:
+def build_provider(provider_id: str, api_key: str = "", base_url: str = "") -> LLMProvider:
     cls = _BUILDERS.get(provider_id, MockProvider)
-    cache_key = (provider_id, api_key)
+    cache_key = (provider_id, api_key, base_url)
     inst = _CACHE.get(cache_key)
     if inst is None:
-        inst = MockProvider() if provider_id == "mock" else cls(api_key)
+        if provider_id == "mock":
+            inst = MockProvider()
+        elif provider_id == "ollama":
+            inst = OllamaProvider(api_key, base_url=base_url or "http://localhost:11434")
+        else:
+            inst = cls(api_key)
         _CACHE[cache_key] = inst
         _CACHE.move_to_end(cache_key)
         while len(_CACHE) > _CACHE_MAX:
@@ -57,7 +64,8 @@ def get_provider() -> LLMProvider:
 
     rt = get_runtime()
     pid = rt.effective_provider  # already collapses "needs key but none" → "mock"
-    return build_provider(pid, rt.api_key_for(pid))
+    base_url = rt.ollama_base_url if pid == "ollama" else ""
+    return build_provider(pid, rt.api_key_for(pid), base_url=base_url)
 
 
 def reset_provider_cache() -> None:

@@ -77,6 +77,10 @@ A core principle of FinProof is: **"The LLM proposes; deterministic code dispose
 - **Hierarchical Tiering:** Routine multimodal extraction & enrichment use fast/cheap models (`gemini-2.5-flash` / `gpt-4o-mini` / `claude-haiku`); deep reasoning (`active_deep_model`) is reserved for multi-page statements and quarantined breaks (`investigator.py`).
 - **Bounded Calls:** Strict `max_tokens` limits (`60`–`450`) and `MAX_REACT_STEPS = 5`, tracked per span via `observability.estimate_cost()`.
 
-### Q4: "How is it deployed and how would you scale it in production?"
+### Q4: "How do you support air-gapped enterprise security / local AI models?"
+- **Local On-Prem Provider (`providers/ollama_provider.py`):** Supports open-weights local inference via Ollama (`http://localhost:11434`) or OpenAI-compatible local servers (`http://localhost:1234/v1` for LM Studio / vLLM) with **zero API key** and **zero external data egress** (`$0.00` token cost in AgentOps).
+- **Dynamic Model Discovery:** Clicking **Scan local models** in the dashboard ⚙️ modal queries `/api/tags` (or `/models`) live and routes Fast (`qwen2.5:7b`) vs. Deep (`qwen2.5:14b`) or Vision (`llama3.2-vision:11b`) models automatically.
+
+### Q5: "How is it deployed and how would you scale it in production?"
 - **Current Demo:** Single-origin FastAPI + vanilla JS container (`Dockerfile`, `docker-compose.yml`) deployed on Render, with an SSE replay buffer (`events.py`) so reconnects never lose run history.
 - **Enterprise Production Path (`ARCHITECTURE.md §6`):** Swap in-memory `EventBus` for Redis Streams / SQS worker queues, `RuntimeConfig` for SSM Parameter Store / Redis, and LangGraph's `PostgresSaver` checkpointer for durable multi-replica state.

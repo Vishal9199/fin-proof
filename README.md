@@ -15,10 +15,10 @@ _The LLM proposes; deterministic code disposes._
 [![Live Demo](https://img.shields.io/badge/live%20demo-online-brightgreen?logo=render&logoColor=white)](https://fin-proof.onrender.com)
 [![Demo video](https://img.shields.io/badge/demo-90s%20walkthrough-ff4438)](https://fin-proof.onrender.com/fin-proof-demo.webp)
 [![CI](https://github.com/Vishal9199/fin-proof/actions/workflows/ci.yml/badge.svg)](https://github.com/Vishal9199/fin-proof/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-92%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-95%20passing-brightgreen)
 ![Eval gates](https://img.shields.io/badge/eval%20gates-PASS-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.13-blue)
-![Providers](https://img.shields.io/badge/models-Claude%20%C2%B7%20Gemini%20%C2%B7%20GPT%20%C2%B7%20Mock-7c3aed)
+![Providers](https://img.shields.io/badge/models-Claude%20%C2%B7%20Gemini%20%C2%B7%20GPT%20%C2%B7%20Ollama%20Local%20%C2%B7%20Mock-7c3aed)
 ![Frontend](https://img.shields.io/badge/frontend-no%20build%20step-ff69b4)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -73,7 +73,7 @@ When the same transaction appears across multiple sources with **conflicting amo
 | 🧩 **Schema-drift firewall** | Bank CSVs change columns without warning. A Pandera contract detects drift and quarantines bad rows instead of crashing. |
 | 📊 **AgentOps built in** | Every reasoning step is traced, scored (faithfulness / confidence), timed, and costed — visible live on the dashboard. |
 | 🎯 **Gated evals** | A labeled golden set scores quarantine precision/recall, extraction exactness, and link F1 on every run; the safety metric (quarantine recall) is a hard CI gate. |
-| 🔌 **Pluggable model providers** | Choose **Anthropic, Google Gemini, OpenAI, or Mock** from the dashboard — paste a key, **fetch the models that key can actually use**, pick one from a dropdown, and the agent switches live with no restart. Default is always mock; nothing about the model stack is decided from the environment. One uniform provider contract; the pipeline never imports an SDK. |
+| 🔌 **Pluggable model providers (Cloud + Local)** | Choose **Anthropic, Google Gemini, OpenAI, Ollama (Local On-Prem / Air-Gapped), or Mock** from the dashboard — paste a key (or point at `http://localhost:11434` with zero key), **fetch live models**, pick one from a dropdown, and the agent switches live with no restart. Default is always mock; one uniform provider contract; the pipeline never imports an SDK. |
 | 🔁 **Durable runs** | Execution is decoupled from the live stream and backed by a replay buffer — a late, dropped, or proxy-blocked dashboard still gets the full picture (or polls the result). |
 | 🛟 **Graceful degradation** | No API key? It runs in deterministic mock mode so the demo never dies on stage. Transient model errors retry with backoff, then degrade — the run always completes. |
 | 🤖 **AI Quarantine Advisor** | Every flagged card exposes a **✨ AI Suggest** button. One click fetches a structured explanation of *why* it was quarantined plus 2–3 actionable override options (use statement amount, use receipt amount, dismiss). Choosing an option resolves the item and moves it to the Posted ledger in a single click — no form, no manual edit. Works in mock mode with curated golden suggestions. |
@@ -97,8 +97,8 @@ what real-world agentic AI looks like when it touches money:
 |---|---|
 | **Principle** | The LLM proposes; deterministic code disposes — no number is POSTED unless it can be proven |
 | **Stack** | FastAPI · LangGraph · Pandera · RapidFuzz · Pydantic · vanilla-JS dashboard (no build) |
-| **Models** | Anthropic Claude · Google Gemini · OpenAI GPT · deterministic Mock — switchable live from the dashboard |
-| **Tests / evals** | `92` passing · `5` gated eval metrics (safety gate = quarantine recall ≥ 1.0) |
+| **Models** | Anthropic Claude · Google Gemini · OpenAI GPT · **Ollama Local (Air-Gapped)** · deterministic Mock — switchable live from the dashboard |
+| **Tests / evals** | `95` passing · `5` gated eval metrics (safety gate = quarantine recall ≥ 1.0) |
 | **AI UX** | AI Quarantine Advisor (inline resolution) · AI Ledger Chat (query chips + CSS bar charts) |
 | **Run anywhere** | Boots to mock mode: no API key, no network, deterministic every time |
 | **Deploy** | One image, one origin → deployed on Render (Cloud Run ready) |
@@ -159,7 +159,7 @@ uvicorn app.main:app --port 8000
 ```bash
 # Prove correctness without a server — deterministic, no API key:
 cd backend
-pytest -q                      # unit + end-to-end + provider + ReAct + eval gates (92 tests)
+pytest -q                      # unit + end-to-end + provider + ReAct + eval gates (95 tests)
 python -m evals.run            # the gated eval scorecard
 python -m scripts.run_local    # offline terminal demo of the full pipeline
 ```

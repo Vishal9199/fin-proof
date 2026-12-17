@@ -95,6 +95,23 @@ PROVIDER_INFO: dict[str, ProviderInfo] = {
             ModelInfo("gpt-4.1-mini", "GPT-4.1 mini", 0.40, 1.60),
         ),
     ),
+    "ollama": ProviderInfo(
+        id="ollama",
+        label="Ollama · Local On-Prem (Air-Gapped)",
+        requires_key=False,
+        key_env=("LEDGER_OLLAMA_BASE_URL",),
+        default_fast="qwen2.5:7b",
+        default_deep="qwen2.5:14b",
+        docs_url="https://ollama.com/library",
+        models=(
+            ModelInfo("qwen2.5:7b", "Qwen 2.5 7B (Fast Local)", 0.0, 0.0),
+            ModelInfo("qwen2.5:14b", "Qwen 2.5 14B (Deep Local)", 0.0, 0.0),
+            ModelInfo("llama3.1:8b", "Llama 3.1 8B (Local)", 0.0, 0.0),
+            ModelInfo("llama3.2-vision:11b", "Llama 3.2 Vision 11B (Receipts/Scans)", 0.0, 0.0),
+            ModelInfo("qwen2.5vl:7b", "Qwen 2.5 VL 7B (Receipts/Scans)", 0.0, 0.0),
+            ModelInfo("mistral:7b", "Mistral 7B (Local)", 0.0, 0.0),
+        ),
+    ),
     "mock": ProviderInfo(
         id="mock",
         label="Mock · deterministic",

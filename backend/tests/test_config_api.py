@@ -14,15 +14,18 @@ def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
-async def test_providers_catalog_lists_all_four():
+async def test_providers_catalog_lists_all_five():
     async with _client() as c:
         data = (await c.get("/providers")).json()
     ids = {p["id"] for p in data["providers"]}
-    assert ids == {"anthropic", "google", "openai", "mock"}
+    assert ids == {"anthropic", "google", "openai", "ollama", "mock"}
     google = next(p for p in data["providers"] if p["id"] == "google")
     assert google["requires_key"] is True
     assert any(m["id"] == "gemini-2.5-flash" for m in google["models"])
-    assert data["effective"] == "mock"   # no keys in the test env
+    ollama = next(p for p in data["providers"] if p["id"] == "ollama")
+    assert ollama["requires_key"] is False
+    assert ollama["base_url"] == "http://localhost:11434"
+    assert data["effective"] == "mock"   # default boot is always mock
 
 
 async def test_select_provider_updates_config_and_health():
@@ -103,3 +106,50 @@ async def test_admin_token_guard(monkeypatch):
             assert ok.status_code == 200
     finally:
         get_settings.cache_clear()
+
+
+async def test_select_ollama_needs_no_key_and_rejects_bad_url():
+    async with _client() as c:
+        bad = await c.put("/config", json={"provider": "ollama", "base_url": "ftp://bad"})
+        assert bad.status_code == 400
+
+        put = await c.put("/config", json={
+            "provider": "ollama",
+            "fast_model": "qwen2.5:7b",
+            "deep_model": "qwen2.5:14b",
+            "base_url": "http://localhost:11434",
+        })
+        assert put.status_code == 200
+        body = put.json()
+        assert body["effective_provider"] == "ollama"
+        assert body["mock_mode"] is False
+        assert body["base_url"] == "http://localhost:11434"
+
+        health = (await c.get("/health")).json()
+        assert health["provider"] == "ollama"
+        assert health["mock_mode"] is False
+
+
+async def test_ollama_fetch_models_and_test_config(monkeypatch):
+    from app.providers.base import LLMResponse
+    from app.providers.ollama_provider import OllamaProvider
+
+    async def fake_list(self):
+        return [("qwen2.5:7b", "qwen2.5:7b (4.7 GB)"), ("llama3.2-vision:11b", "llama3.2-vision:11b (7.8 GB)")]
+
+    async def fake_complete(self, *, model, prompt, system=None, max_tokens=512):
+        return LLMResponse(text="pong", input_tokens=4, output_tokens=1, model=model)
+
+    monkeypatch.setattr(OllamaProvider, "list_models", fake_list)
+    monkeypatch.setattr(OllamaProvider, "complete", fake_complete)
+
+    async with _client() as c:
+        res_m = await c.post("/providers/ollama/models", json={"base_url": "http://localhost:11434"})
+        assert res_m.status_code == 200
+        assert res_m.json()["ok"] is True
+        assert any(m["id"] == "qwen2.5:7b" for m in res_m.json()["models"])
+
+        res_t = await c.post("/config/test", json={"provider": "ollama", "model": "qwen2.5:7b"})
+        assert res_t.status_code == 200
+        assert res_t.json()["ok"] is True
+        assert res_t.json()["detail"] == "pong"

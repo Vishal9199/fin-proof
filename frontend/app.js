@@ -74,7 +74,7 @@ function updateLedgerTabBadge() {
 }
 
 // ── Health badge ───────────────────────────────────────────────────────────
-const PROVIDER_SHORT = { anthropic: "Claude", google: "Gemini", openai: "GPT", mock: "Mock" };
+const PROVIDER_SHORT = { anthropic: "Claude", google: "Gemini", openai: "GPT", ollama: "Local · Ollama", mock: "Mock" };
 
 async function refreshHealth(attempt = 0) {
   try {
@@ -1053,10 +1053,20 @@ function populateModels(list, selFast, selDeep) {
 function paintProvider(pid, cfg) {
   const p = providersCatalog.find((x) => x.id === pid) || {};
   const { requires_key: needsKey, key_configured: configured } = p;
+  const isOllama = pid === "ollama";
   const saved = cfg?.models?.[pid] || {};
   populateModels(p.models || [], saved.fast || p.selected_fast || p.default_fast || "", saved.deep || p.selected_deep || p.default_deep || "");
+
+  const keyField = $("cfg-key-field");
+  const baseUrlField = $("cfg-base-url-field");
+  if (keyField) keyField.classList.toggle("hidden", isOllama);
+  if (baseUrlField) baseUrlField.classList.toggle("hidden", !isOllama);
+  if (isOllama && $("cfg-base-url")) {
+    $("cfg-base-url").value = (cfg && cfg.base_url) || p.base_url || "http://localhost:11434";
+  }
+
   $("cfg-key").disabled = $("cfg-fetch").disabled = !needsKey;
-  $("cfg-key").placeholder = !needsKey ? "no key needed — deterministic mock mode"
+  $("cfg-key").placeholder = !needsKey ? "no key needed"
     : configured ? "key configured ✓ — paste to replace" : "paste API key…";
   const status = $("cfg-key-status");
   status.textContent = !needsKey ? "" : configured ? "configured ✓" : "not set";
@@ -1064,27 +1074,34 @@ function paintProvider(pid, cfg) {
   const docs = $("cfg-key-docs");
   if (needsKey && p.docs_url) { docs.href = p.docs_url; docs.style.display = ""; }
   else { docs.style.display = "none"; }
-  if (!needsKey || configured) fetchModels({ silent: true });
+  if (pid === "mock" || configured) fetchModels({ silent: true });
 }
 
 async function fetchModels({ silent = false } = {}) {
   const provider = $("cfg-provider").value;
   const p = providersCatalog.find((x) => x.id === provider) || {};
-  if (!p.requires_key) { populateModels([{ id: "mock", label: "Deterministic mock" }], "mock", "mock"); return; }
+  if (provider === "mock") { populateModels([{ id: "mock", label: "Deterministic mock" }], "mock", "mock"); return; }
   const typedKey = $("cfg-key").value.trim();
-  if (!typedKey && !p.key_configured) { if (!silent) cfgMsg("Enter an API key, then fetch its models.", false); return; }
-  if (!silent) cfgMsg("Fetching available models…", null);
+  if (p.requires_key && !typedKey && !p.key_configured) {
+    if (!silent) cfgMsg("Enter an API key, then fetch its models.", false);
+    return;
+  }
+  const baseUrl = provider === "ollama" && $("cfg-base-url") ? $("cfg-base-url").value.trim() : "";
+  if (!silent) cfgMsg(provider === "ollama" ? "Scanning local Ollama/LLM models…" : "Fetching available models…", null);
   try {
+    const payload = {};
+    if (typedKey) payload.api_key = typedKey;
+    if (baseUrl) payload.base_url = baseUrl;
     const res = await fetch(`${API}/providers/${provider}/models`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(typedKey ? { api_key: typedKey } : {}),
+      body: JSON.stringify(payload),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
     if (!data.ok) throw new Error(data.error || "could not list models");
-    if (!data.models.length) throw new Error("this key returned no usable models");
+    if (!data.models.length) throw new Error(provider === "ollama" ? "no local models pulled yet (run `ollama pull qwen2.5:7b`)" : "this key returned no usable models");
     populateModels(data.models, $("cfg-fast").value, $("cfg-deep").value);
-    if (!silent) cfgMsg(`Loaded ${data.models.length} models for this key.`, true);
+    if (!silent) cfgMsg(`Loaded ${data.models.length} models.`, true);
   } catch (err) {
     if (!silent) cfgMsg(`Couldn't fetch models: ${err.message}`, false);
   }
@@ -1095,18 +1112,32 @@ function gatherConfig() {
   const body = { provider, fast_model: $("cfg-fast").value, deep_model: $("cfg-deep").value || $("cfg-fast").value };
   const key = $("cfg-key").value.trim();
   if (key) body.api_key = key;
+  if (provider === "ollama" && $("cfg-base-url")) {
+    const u = $("cfg-base-url").value.trim();
+    if (u) body.base_url = u;
+  }
   return body;
 }
 
 $("cfg-fetch").addEventListener("click", () => fetchModels());
+if ($("cfg-fetch-local")) $("cfg-fetch-local").addEventListener("click", () => fetchModels());
 
 $("cfg-test").addEventListener("click", async () => {
   cfgMsg("Testing connection…", null);
   try {
+    const provider = $("cfg-provider").value;
+    const payload = {
+      provider,
+      api_key: $("cfg-key").value.trim() || undefined,
+      model: $("cfg-fast").value.trim() || undefined,
+    };
+    if (provider === "ollama" && $("cfg-base-url")) {
+      const u = $("cfg-base-url").value.trim();
+      if (u) payload.base_url = u;
+    }
     const res = await fetch(`${API}/config/test`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider: $("cfg-provider").value,
-        api_key: $("cfg-key").value.trim() || undefined, model: $("cfg-fast").value.trim() || undefined }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);

@@ -215,6 +215,7 @@ async def list_providers() -> dict:
              "selected_fast": rt.fast_models.get(info.id) or info.default_fast,
              "selected_deep": rt.deep_models.get(info.id) or info.default_deep,
              "docs_url": info.docs_url,
+             "base_url": rt.ollama_base_url if info.id == "ollama" else "",
              "models": [{"id": m.id, "label": m.label, "price_in": m.price_in,
                          "price_out": m.price_out} for m in info.models]}
             for info in PROVIDER_INFO.values()
@@ -224,6 +225,7 @@ async def list_providers() -> dict:
 
 class ModelsRequest(BaseModel):
     api_key: str | None = None
+    base_url: str | None = None
 
 
 @app.post("/providers/{provider}/models")
@@ -233,14 +235,15 @@ async def fetch_models(provider: str, body: ModelsRequest, request: Request) -> 
     info = PROVIDER_INFO.get(pid)
     if info is None:
         raise HTTPException(400, f"Unknown provider '{provider}'.")
-    if not info.requires_key:
+    if pid == "mock":
         return {"ok": True, "provider": pid, "models": [{"id": "mock", "label": "Deterministic mock"}]}
     rt = get_runtime()
     key = (body.api_key or rt.api_key_for(pid)).strip()
-    if not key:
+    if info.requires_key and not key:
         raise HTTPException(400, "Enter an API key to fetch models.")
+    base_url = (body.base_url or rt.ollama_base_url).strip() if pid == "ollama" else ""
     try:
-        models = await build_provider(pid, key).list_models()
+        models = await build_provider(pid, key, base_url=base_url).list_models()
         return {"ok": True, "provider": pid, "models": [{"id": i, "label": l} for i, l in models]}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "provider": pid, "models": [], "error": f"{type(exc).__name__}: {exc}"[:300]}
@@ -259,6 +262,7 @@ class ConfigUpdate(BaseModel):
     confidence_threshold: float | None = None
     match_threshold: float | None = None
     max_concurrency: int | None = None
+    base_url: str | None = None
 
 
 @app.put("/config")
@@ -277,6 +281,7 @@ class ConfigTest(BaseModel):
     provider: str | None = None
     api_key: str | None = None
     model: str | None = None
+    base_url: str | None = None
 
 
 @app.post("/config/test")
@@ -290,11 +295,13 @@ async def test_config(body: ConfigTest, request: Request) -> dict:
     if pid == "mock":
         return {"ok": True, "provider": "mock", "model": "mock", "latency_ms": 0,
                 "detail": "Mock mode is deterministic and needs no API key."}
+    info = PROVIDER_INFO[pid]
     key = (body.api_key or rt.api_key_for(pid)).strip()
-    if not key:
+    if info.requires_key and not key:
         raise HTTPException(400, "No API key provided or configured for this provider.")
-    model = body.model or rt.fast_models.get(pid) or PROVIDER_INFO[pid].default_fast
-    provider = build_provider(pid, key)
+    model = body.model or rt.fast_models.get(pid) or info.default_fast
+    base_url = (body.base_url or rt.ollama_base_url).strip() if pid == "ollama" else ""
+    provider = build_provider(pid, key, base_url=base_url)
     t = time.perf_counter()
     try:
         resp = await provider.complete(model=model, prompt="Reply with the single word: pong.", max_tokens=8)

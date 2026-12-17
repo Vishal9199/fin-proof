@@ -318,3 +318,60 @@ async def test_vision_worker_surfaces_provider_degradation(monkeypatch):
     assert res.model == "google→mock"          # fallback is visible, not just "mock"
     assert res.error and "no JSON" in res.error      # the cause is captured
     assert res.tokens_in == 0 and res.tokens_out == 0
+
+
+async def test_ollama_provider_native_and_openai_compat(monkeypatch):
+    from app.providers.base import Attachment, ProviderCapabilityError
+    from app.providers.ollama_provider import OllamaProvider
+
+    seen_calls: list[tuple[str, dict]] = []
+
+    async def fake_post(self, path, payload):
+        seen_calls.append((path, payload))
+        if path == "/api/chat":
+            return {
+                "message": {"content": '{"merchant":"SWIGGY","amount":320.00,"date":"2026-05-01"}'},
+                "prompt_eval_count": 42,
+                "eval_count": 18,
+            }
+        return {
+            "choices": [{"message": {"content": "pong"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 2},
+        }
+
+    async def fake_get(self, path):
+        if path == "/api/tags":
+            return {"models": [{"name": "qwen2.5:7b", "size": 5_000_000_000}]}
+        return {"data": [{"id": "qwen2.5-7b-instruct"}]}
+
+    monkeypatch.setattr(OllamaProvider, "_post_json", fake_post)
+    monkeypatch.setattr(OllamaProvider, "_get_json", fake_get)
+
+    native = OllamaProvider(base_url="http://localhost:11434")
+    r1 = await native.complete(model="qwen2.5:7b", prompt="hello")
+    assert r1.input_tokens == 42 and r1.output_tokens == 18
+    assert seen_calls[0][0] == "/api/chat"
+    assert (await native.list_models())[0][0] == "qwen2.5:7b"
+
+    # Multimodal image attachment works natively; PDF raises ProviderCapabilityError
+    r_img = await native.complete_multimodal(
+        model="llama3.2-vision:11b",
+        prompt="read receipt",
+        attachments=[Attachment(media_type="image/png", data=b"PNGDATA", name="r.png")],
+    )
+    assert r_img.input_tokens == 42
+    assert "images" in seen_calls[-1][1]["messages"][0]
+
+    with pytest.raises(ProviderCapabilityError):
+        await native.complete_multimodal(
+            model="llama3.2-vision:11b",
+            prompt="read pdf",
+            attachments=[Attachment(media_type="application/pdf", data=b"%PDF", name="s.pdf")],
+        )
+
+    # /v1 OpenAI-compatible mode (LM Studio / vLLM)
+    compat = OllamaProvider(base_url="http://localhost:1234/v1")
+    r2 = await compat.complete(model="qwen2.5-7b-instruct", prompt="ping")
+    assert r2.text == "pong" and r2.input_tokens == 10
+    assert (await compat.list_models()) == [("qwen2.5-7b-instruct", "qwen2.5-7b-instruct")]
+    assert estimate_cost("qwen2.5:7b", 1_000_000, 1_000_000) == 0.0

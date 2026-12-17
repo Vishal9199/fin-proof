@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     langfuse_secret_key: str = ""
     langfuse_host: str = "https://cloud.langfuse.com"
 
+    # Local / on-prem inference endpoint (used when provider='ollama' is selected).
+    ledger_ollama_base_url: str = "http://localhost:11434"
+
     @property
     def langfuse_enabled(self) -> bool:
         return bool(self.langfuse_public_key and self.langfuse_secret_key)

@@ -37,6 +37,7 @@ environment. Set them in `.env` (git-ignored) or your platform's env settings.
 | `LANGFUSE_PUBLIC_KEY` | `""` | Enables Langfuse trace persistence **only if** both keys are set; otherwise traces stay in-process and still render on the AgentOps tab. |
 | `LANGFUSE_SECRET_KEY` | `""` | — |
 | `LANGFUSE_HOST` | `https://cloud.langfuse.com` | Langfuse endpoint (self-hosted or cloud). |
+| `LEDGER_OLLAMA_BASE_URL` | `http://localhost:11434` | Local Ollama (or `/v1` OpenAI-compatible LM Studio / vLLM) endpoint used when `ollama` is selected in the dashboard ⚙️ modal. |
 
 > The thresholds and concurrency above **seed** the runtime defaults; once running,
 > they're also tunable live from the dashboard (which overrides the seed for that
@@ -59,8 +60,9 @@ Chosen at runtime via the Settings modal ⚙️ (`PUT /config`); see the
 
 | Field | Notes |
 |---|---|
-| `provider` | `anthropic · google · openai · mock`. Default `mock`. |
-| `api_key` | **Write-only** — never returned by any endpoint. Blank on save = "leave unchanged". Ignored for `mock`. |
+| `provider` | `anthropic · google · openai · ollama · mock`. Default `mock`. |
+| `api_key` | **Write-only** — never returned by any endpoint. Blank on save = "leave unchanged". Ignored for `mock` and optional for `ollama`. |
+| `base_url` | Local endpoint for `ollama` (default `http://localhost:11434`, or `http://localhost:1234/v1` for OpenAI-compatible local servers). |
 | `fast_model` | Model for clean documents (the p50 path). |
 | `deep_model` | Model for the ambiguous/escalated path. |
 | `confidence_threshold` / `match_threshold` | Live overrides of the gates above (`0–1`). |

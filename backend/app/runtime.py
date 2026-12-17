@@ -38,6 +38,7 @@ class RuntimeConfig:
     confidence_threshold: float
     match_threshold: float
     max_concurrency: int
+    ollama_base_url: str = "http://localhost:11434"
 
     # ── Effective view (what the pipeline actually uses) ─────────────────────
     @property
@@ -82,7 +83,11 @@ class RuntimeConfig:
         """Return the active LLMProvider instance (useful for ad-hoc calls)."""
         from .providers import build_provider as _build
         p = self.effective_provider
-        return _build(p, self.api_key_for(p))
+        return _build(
+            p,
+            self.api_key_for(p),
+            base_url=self.ollama_base_url if p == "ollama" else "",
+        )
 
 
     # ── Secret-safe serialization for the API ────────────────────────────────
@@ -100,6 +105,7 @@ class RuntimeConfig:
                 for p in PROVIDER_IDS
             },
             "keys_configured": {p: self.key_configured(p) for p in PROVIDER_IDS},
+            "base_url": self.ollama_base_url,
             "confidence_threshold": self.confidence_threshold,
             "match_threshold": self.match_threshold,
             "max_concurrency": self.max_concurrency,
@@ -126,6 +132,7 @@ def _bootstrap() -> RuntimeConfig:
         confidence_threshold=s.ledger_confidence_threshold,
         match_threshold=s.ledger_match_threshold,
         max_concurrency=s.ledger_max_concurrency,
+        ollama_base_url=s.ledger_ollama_base_url,
     )
 
 
@@ -151,6 +158,7 @@ def update_runtime(
     confidence_threshold: float | None = None,
     match_threshold: float | None = None,
     max_concurrency: int | None = None,
+    base_url: str | None = None,
 ) -> RuntimeConfig:
     """Apply a partial configuration change atomically and return the new config.
 
@@ -186,6 +194,11 @@ def update_runtime(
             if int(max_concurrency) < 1:
                 raise ConfigError("max_concurrency must be >= 1.")
             rt.max_concurrency = int(max_concurrency)
+        if base_url is not None and base_url.strip():
+            cleaned = base_url.strip().rstrip("/")
+            if not (cleaned.startswith("http://") or cleaned.startswith("https://")):
+                raise ConfigError("base_url must start with http:// or https://")
+            rt.ollama_base_url = cleaned
 
     # A changed key/provider must not be served by a stale cached client.
     reset_provider_cache()
