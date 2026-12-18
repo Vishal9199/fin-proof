@@ -19,8 +19,9 @@ import uuid
 
 from ..config import get_settings
 from ..observability import emit_trace, score_faithfulness
-from ..privacy import redact_text
+from ..privacy import redact_text, sanitize_prompt_injection
 from ..providers import Attachment, get_provider, parse_receipt_text
+from ..providers.parsing import extract_reference_no
 from ..runtime import get_runtime
 from ..schemas import ExtractionResult, FieldConfidence, SourceType, Transaction, TxnState
 from . import quarantined_txn
@@ -59,10 +60,19 @@ async def _extract_text(
     error: str | None = None
     redactions = 0
 
+    # Always run indirect prompt-injection firewall before any parsing or LLM call.
+    safe_text, injections = sanitize_prompt_injection(text)
+    if injections:
+        await emit_trace(
+            run_id, span="security.injection_blocked", model="firewall",
+            latency_ms=0, tokens_in=0, tokens_out=0, faithfulness=0.0,
+            extra={"doc": name, "detections": injections},
+        )
+
     # PII leaves the process only redacted; mock mode never sends bytes anywhere.
-    outbound = text
+    outbound = safe_text
     if not provider.is_mock and settings.ledger_redact_pii:
-        outbound, redactions = redact_text(text)
+        outbound, redactions = redact_text(safe_text)
 
     try:
         parsed, tokens_in, tokens_out, model = await provider.extract_receipt(
@@ -73,7 +83,7 @@ async def _extract_text(
             "provider '%s' extraction failed for %s; degrading to deterministic parse",
             provider.id, name, exc_info=True,
         )
-        parsed = parse_receipt_text(text)
+        parsed = parse_receipt_text(safe_text)
         tokens_in = tokens_out = 0
         # Surface the fallback in AgentOps instead of letting a failed live
         # provider masquerade as a clean mock run — that silent-degradation blind
@@ -84,7 +94,8 @@ async def _extract_text(
         error = f"{type(exc).__name__}: {exc}"[:200]
         model = f"{provider.id}→mock"
 
-    raw_snip = f"Document: {name}\nExtracted text:\n{text[:1200].strip()}"
+    ref_no = parsed.get("reference_no") or extract_reference_no(text)
+    raw_snip = f"Document: {name}\nExtracted text:\n{safe_text[:1200].strip()}"
     txn = Transaction(
         id=f"txn_{uuid.uuid4().hex[:8]}",
         source_doc=name,
@@ -92,19 +103,28 @@ async def _extract_text(
         merchant=parsed["merchant"],
         amount=parsed["amount"],
         txn_date=parsed["txn_date"],
-        state=TxnState.EXTRACTED,
-        reference_no=parsed.get("reference_no"),
+        state=TxnState.QUARANTINE if injections else TxnState.EXTRACTED,
+        quarantine_reason=(
+            f"Security Firewall: Indirect prompt injection neutralized ({', '.join(injections)}) — isolated for human review."
+            if injections else None
+        ),
+        reference_no=ref_no,
         raw_snippet=raw_snip,
         confidence={
-            "amount": FieldConfidence(value=parsed["confidence"], method=parsed["method"]),
+            "amount": FieldConfidence(
+                value=0.0 if injections else parsed["confidence"],
+                method="security_firewall" if injections else parsed["method"],
+            ),
             "merchant": FieldConfidence(value=0.95, method="schema"),
             "txn_date": FieldConfidence(value=0.95, method="schema"),
         },
         evidence=[f"{name}: total={parsed.get('total')} item_sum={parsed.get('item_sum')}"],
     )
 
-    extra = {"doc": name, "kind": "text", "confidence": parsed["confidence"],
+    extra = {"doc": name, "kind": "text", "confidence": 0.0 if injections else parsed["confidence"],
              "amount": str(parsed["amount"])}
+    if injections:
+        extra["security_blocked"] = injections
     if redactions:
         extra["redacted"] = redactions
     if degraded_from:

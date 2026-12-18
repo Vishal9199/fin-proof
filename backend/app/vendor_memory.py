@@ -10,21 +10,14 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import tempfile
-import time
 from datetime import datetime, timezone
-from decimal import Decimal
-from pathlib import Path
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-log = logging.getLogger("ledger.memory")
+from .store import load_vendor_rule_rows, save_vendor_rule_rows
 
-_CACHE_DIR = Path(tempfile.gettempdir()) / "finproof_run_cache"
-_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-_RULES_FILE = _CACHE_DIR / "vendor_rules.json"
+log = logging.getLogger("ledger.memory")
 
 
 class VendorRule(BaseModel):
@@ -97,25 +90,25 @@ _SEED_RULES: list[dict] = [
 
 
 def load_vendor_rules() -> list[VendorRule]:
-    """Load vendor memory from disk, initializing with seed rules if absent."""
-    if not _RULES_FILE.is_file():
-        rules = [VendorRule.model_validate(r) for r in _SEED_RULES]
-        save_vendor_rules(rules)
-        return rules
+    """Load vendor memory from SQLite, initializing with seed rules if absent."""
     try:
-        raw = json.loads(_RULES_FILE.read_text(encoding="utf-8"))
-        return [VendorRule.model_validate(r) for r in raw]
+        raw_rows = load_vendor_rule_rows()
+        if raw_rows:
+            return [VendorRule.model_validate_json(r) for r in raw_rows]
     except Exception as e:
-        log.warning("failed to load vendor rules from %s: %s; using seeds", _RULES_FILE, e)
+        log.warning("failed to load vendor rules from sqlite: %s; using seeds", e)
         return [VendorRule.model_validate(r) for r in _SEED_RULES]
+
+    rules = [VendorRule.model_validate(r) for r in _SEED_RULES]
+    save_vendor_rules(rules)
+    return rules
 
 
 def save_vendor_rules(rules: list[VendorRule]) -> None:
     try:
-        data = [r.model_dump(mode="json") for r in rules]
-        _RULES_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        save_vendor_rule_rows(rules)
     except Exception as e:
-        log.warning("failed to persist vendor rules: %s", e)
+        log.warning("failed to persist vendor rules to sqlite: %s", e)
 
 
 def find_vendor_rule(merchant: str, root_cause: Optional[str] = None) -> Optional[VendorRule]:

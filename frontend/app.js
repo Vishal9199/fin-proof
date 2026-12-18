@@ -19,6 +19,7 @@ let activeClusters = [];
 let activeDossier = null;
 let activeInvestigations = [];
 let currentDebitNote = null;
+let activeWorkspaceMode = "enterprise_ap";
 
 // ── Workspace Profile Switcher (Point 1: Who is this for?) ─────────────────
 document.querySelectorAll(".ws-pill").forEach((pill) => {
@@ -26,6 +27,7 @@ document.querySelectorAll(".ws-pill").forEach((pill) => {
     document.querySelectorAll(".ws-pill").forEach((p) => p.classList.remove("active"));
     pill.classList.add("active");
     const mode = pill.dataset.mode;
+    activeWorkspaceMode = mode || "enterprise_ap";
     const statusEl = $("ws-status-badge");
     if (mode === "enterprise_ap") {
       statusEl.textContent = "Compliance: SOX 404 & GST Section 16(2) | 3-Way Match Active";
@@ -174,6 +176,7 @@ async function startRun() {
   if ($("roster-docs-count")) $("roster-docs-count").textContent = (selectedFiles.length || 0).toString();
   if ($("tab-swarm-badge")) { $("tab-swarm-badge").className = "tab-badge live"; $("tab-swarm-badge").textContent = "Live Swarm"; }
   const form = new FormData();
+  form.append("workspace_mode", activeWorkspaceMode);
   selectedFiles.forEach((f) => form.append("files", f));
   let runId;
   try {
@@ -257,6 +260,18 @@ function streamRun(runId) {
     activeClusters = p.clusters || [];
     activeDossier = p.audit_dossier || null;
     activeInvestigations = p.investigations || [];
+    const firstDn = activeInvestigations.find((i) => i.debit_note_draft);
+    if (firstDn) currentDebitNote = firstDn.debit_note_draft;
+    const dnCount = activeInvestigations.filter((i) => i.debit_note_draft).length;
+    const recBadge = $("tab-recovery-badge");
+    if (recBadge) recBadge.textContent = dnCount > 0 ? `${dnCount} Claim${dnCount > 1 ? "s" : ""}` : "Legal";
+    // Re-attach investigation badges & Debit Note triggers to already-rendered quarantine cards
+    if (activeInvestigations.length > 0 && $("quarantine-list")) {
+      $("quarantine-list").innerHTML = "";
+      (ledgerState.quarantined || []).forEach((t) => {
+        addCard("quarantine-list", "quarantine", t.normalized_merchant || t.merchant, `⚠ ₹${t.amount}`, t.quarantine_reason || t.reason || "Quarantined", false, t);
+      });
+    }
     renderClusters(activeClusters);
     showSummary(p);
     es.close();
@@ -980,6 +995,9 @@ function resetPanels() {
   ledgerState = { posted: [], quarantined: [] };
   activeClusters = [];
   activeDossier = null;
+  activeInvestigations = [];
+  currentDebitNote = null;
+  if ($("tab-recovery-badge")) $("tab-recovery-badge").textContent = "Legal";
   metrics = { spans: 0, latency: 0, cost: 0, faithSum: 0, faithN: 0 };
 
   // Reset War Room Roster
@@ -1742,22 +1760,29 @@ if ($("btn-quick-debit-note")) {
       openDebitNoteModal(invWithDn.debit_note_draft);
       return;
     }
-    openDebitNoteModal({
-      debit_note_number: "DN-2026-PREVIEW",
-      date_of_issue: new Date().toISOString().split("T")[0],
-      supplier_details: { legal_name: "Apex Hardware Systems Pvt Ltd", gstin: "27AAACA9999Z1Z5", invoice_reference: "INV-APEX-8841", po_reference: "PO-8841" },
-      recipient_details: { legal_name: "Acme Global Technologies Ltd.", gstin: "29AABCA1234F1Z2" },
-      financial_breakdown: { taxable_value: "10000.00", cgst_rate_9pct: "900.00", sgst_rate_9pct: "900.00", total_debit_amount: "11800.00" },
-      reason_for_issuance: "Discrepancy in quantity and rate as per Section 34(1) of CGST Act 2017 (Short shipment 2 units)",
-      statutory_clauses: [
-        "CGST Act 2017 Section 34(1): Adjustment for deficiency in goods supplied",
-        "CGST Rules 2017 Rule 53: Comprehensive statutory debit note particulars",
-        "Indian Contract Act 1872 Section 73: Compensation for loss caused by breach of contract"
-      ],
-      recovery_notice_letter: "LEGAL NOTICE OF STATUTORY DEBIT CLAIM\nTo: Apex Hardware Systems Pvt Ltd\nRef: PO-8841 / INV-APEX-8841\n\nPlease be advised that upon physical verification (GRN-8841), a short shipment was detected. A statutory debit note in the sum of ₹11,800.00 is hereby issued against your account."
-    });
+    const bodyEl = $("debit-note-body");
+    if (bodyEl && dnOverlay) {
+      bodyEl.innerHTML = `<div style="padding: 24px; color: var(--muted); text-align: center;">No statutory GST Section 34 Debit Notes were triggered in the current run. Run <b>Enterprise 3-Way AP</b> (which includes a 2-unit short shipment on PO-8841) to trigger autonomous Dispute Remediation.</div>`;
+      dnOverlay.classList.remove("hidden");
+    }
   });
 }
 if ($("btn-quick-audit-dossier")) $("btn-quick-audit-dossier").addEventListener("click", openAuditDossierModal);
 if ($("btn-quick-rules")) $("btn-quick-rules").addEventListener("click", openRulesModal);
+
+// Hydrate latest persisted run from SQLite on initial load if available
+(async function restoreLastRun() {
+  if (!currentRunId) return;
+  try {
+    const res = await fetch(`${API}/runs/${currentRunId}`);
+    if (res.ok) {
+      const r = await res.json();
+      renderResult(r);
+      const firstDn = (r.investigations || []).find((i) => i.debit_note_draft);
+      if (firstDn) currentDebitNote = firstDn.debit_note_draft;
+    }
+  } catch {
+    // Server offline or run expired; stay clean in standby
+  }
+})();
 

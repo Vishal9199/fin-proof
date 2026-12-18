@@ -4,7 +4,7 @@ import asyncio, json, logging, os, time, uuid
 from collections import OrderedDict
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,6 +21,16 @@ from .graph.reconciliation import run_reconciliation
 from .providers import build_provider
 from .providers.catalog import PROVIDER_INFO
 from .runtime import ConfigError, get_runtime, update_runtime
+from .store import (
+    append_audit_event,
+    get_audit_events,
+    list_all_run_ids,
+    list_runs,
+    load_run_doc,
+    load_run_json,
+    save_run,
+    save_run_docs,
+)
 from .schemas import (
     ExtractionResult,
     ForensicInvestigation,
@@ -56,24 +66,22 @@ _SAMPLE_DATA_DIR = Path(
 
 def _save_run_to_disk(run_id: str, result: RunResult) -> None:
     try:
-        p = _CACHE_DIR / f"{run_id}.json"
-        p.write_text(result.model_dump_json(), encoding="utf-8")
+        save_run(result)
     except Exception as e:
-        log.warning("failed to persist run %s to disk: %s", run_id, e)
+        log.warning("failed to persist run %s to sqlite: %s", run_id, e)
 
 
 def _save_docs_to_disk(run_id: str, docs: list[UploadedDoc]) -> None:
     try:
-        p = _CACHE_DIR / f"{run_id}_docs.json"
         doc_data = {}
         for d in docs:
             try:
                 doc_data[d.name] = d.data.decode("utf-8", errors="ignore")[:25000]
             except Exception:
                 doc_data[d.name] = f"[Binary Document: {len(d.data)} bytes]"
-        p.write_text(json.dumps(doc_data, indent=2), encoding="utf-8")
+        save_run_docs(run_id, doc_data)
     except Exception as e:
-        log.warning("failed to persist docs for run %s to disk: %s", run_id, e)
+        log.warning("failed to persist docs for run %s to sqlite: %s", run_id, e)
 
 
 def get_doc_content(run_id: str, doc_name: str | None) -> str:
@@ -87,15 +95,13 @@ def get_doc_content(run_id: str, doc_name: str | None) -> str:
                 return d.data.decode("utf-8", errors="ignore")[:15000]
             except Exception:
                 return f"[Binary file: {len(d.data)} bytes]"
-    # 2. From disk cache
-    p = _CACHE_DIR / f"{run_id}_docs.json"
-    if p.is_file():
-        try:
-            doc_data = json.loads(p.read_text(encoding="utf-8"))
-            if doc_name in doc_data:
-                return doc_data[doc_name]
-        except Exception:
-            pass
+    # 2. From SQLite run_docs
+    try:
+        cached = load_run_doc(run_id, doc_name)
+        if cached is not None:
+            return cached
+    except Exception:
+        pass
     # 3. From sample_data directory (recursive search)
     if _SAMPLE_DATA_DIR.is_dir():
         for f in _SAMPLE_DATA_DIR.rglob("*"):
@@ -109,13 +115,13 @@ def get_doc_content(run_id: str, doc_name: str | None) -> str:
 
 def _load_run_from_disk(run_id: str) -> RunResult | None:
     try:
-        p = _CACHE_DIR / f"{run_id}.json"
-        if p.is_file():
-            res = RunResult.model_validate_json(p.read_text(encoding="utf-8"))
+        raw = load_run_json(run_id)
+        if raw:
+            res = RunResult.model_validate_json(raw)
             _results[run_id] = res
             return res
     except Exception as e:
-        log.warning("failed to load run %s from disk: %s", run_id, e)
+        log.warning("failed to load run %s from sqlite: %s", run_id, e)
     return None
 
 
@@ -126,10 +132,9 @@ def get_cached_result(run_id: str) -> RunResult | None:
     res = _load_run_from_disk(run_id)
     if res is not None:
         return res
-    if _CACHE_DIR.is_dir():
-        for f in _CACHE_DIR.glob("run_*.json"):
-            if not f.name.endswith("_docs.json") and (run_id in f.stem or f.stem in run_id):
-                return _load_run_from_disk(f.stem)
+    for rid in list_all_run_ids():
+        if run_id in rid or rid in run_id:
+            return _load_run_from_disk(rid)
     return None
 
 
@@ -141,16 +146,13 @@ def find_run_and_txn(run_id: str, txn_id: str):
         if idx is not None:
             return result, run_id, result.quarantined[idx], idx
 
-    # 2. Search all cached runs on disk to find the one containing txn_id
-    if _CACHE_DIR.is_dir():
-        for f in _CACHE_DIR.glob("run_*.json"):
-            if not f.name.endswith("_docs.json"):
-                rid = f.stem
-                res = _load_run_from_disk(rid)
-                if res:
-                    idx = next((i for i, t in enumerate(res.quarantined) if t.id == txn_id or txn_id in t.id or t.id in txn_id), None)
-                    if idx is not None:
-                        return res, rid, res.quarantined[idx], idx
+    # 2. Search persisted runs in SQLite to find the one containing txn_id
+    for rid in list_all_run_ids():
+        res = _load_run_from_disk(rid)
+        if res:
+            idx = next((i for i, t in enumerate(res.quarantined) if t.id == txn_id or txn_id in t.id or t.id in txn_id), None)
+            if idx is not None:
+                return res, rid, res.quarantined[idx], idx
 
     # 3. Fallback to latest run in memory or disk
     if result is None:
@@ -313,7 +315,10 @@ async def test_config(body: ConfigTest, request: Request) -> dict:
 
 
 @app.post("/reconcile")
-async def reconcile_endpoint(files: list[UploadFile] = File(...)) -> dict:
+async def reconcile_endpoint(
+    files: list[UploadFile] = File(...),
+    workspace_mode: str = Form("enterprise_ap"),
+) -> dict:
     if not files:
         raise HTTPException(400, "Upload at least one document.")
     s = get_settings()
@@ -332,17 +337,17 @@ async def reconcile_endpoint(files: list[UploadFile] = File(...)) -> dict:
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     _remember(_staged, run_id, docs)
     _save_docs_to_disk(run_id, docs)
-    _remember(_status, run_id, {"state": "queued", "documents": len(docs)})
-    asyncio.create_task(process_run(run_id, docs))
-    log.info("run %s queued · %d documents", run_id, len(docs))
-    return {"run_id": run_id, "documents": len(docs)}
+    _remember(_status, run_id, {"state": "queued", "documents": len(docs), "workspace_mode": workspace_mode})
+    asyncio.create_task(process_run(run_id, docs, workspace_mode=workspace_mode))
+    log.info("run %s queued · %d documents (workspace=%s)", run_id, len(docs), workspace_mode)
+    return {"run_id": run_id, "documents": len(docs), "workspace_mode": workspace_mode}
 
 
-async def process_run(run_id: str, docs: list[UploadedDoc]) -> None:
+async def process_run(run_id: str, docs: list[UploadedDoc], workspace_mode: str = "enterprise_ap") -> None:
     rt, t0 = get_runtime(), time.perf_counter()
-    _remember(_status, run_id, {"state": "running", "documents": len(docs)})
+    _remember(_status, run_id, {"state": "running", "documents": len(docs), "workspace_mode": workspace_mode})
     try:
-        await bus.publish(run_id, "run.started", {"documents": len(docs)})
+        await bus.publish(run_id, "run.started", {"documents": len(docs), "workspace_mode": workspace_mode})
         sem = asyncio.Semaphore(rt.max_concurrency)
 
         async def work(doc: UploadedDoc) -> list:
@@ -364,18 +369,34 @@ async def process_run(run_id: str, docs: list[UploadedDoc]) -> None:
 
         batches = await asyncio.gather(*(work(d) for d in docs))
         extractions = [r for batch in batches for r in batch]
-        result = await run_reconciliation(run_id, extractions, rt.match_threshold)
+        result = await run_reconciliation(
+            run_id, extractions, rt.match_threshold, workspace_mode=workspace_mode
+        )
         result.duration_ms = int((time.perf_counter() - t0) * 1000)
         _remember(_results, run_id, result)
         _save_run_to_disk(run_id, result)
+        append_audit_event(
+            run_id,
+            actor="ReconciliationEngine",
+            action="run_completed",
+            detail={
+                "workspace_mode": workspace_mode,
+                "posted": len(result.posted),
+                "quarantined": len(result.quarantined),
+                "investigations": len(result.investigations),
+                "audit_seal": result.audit_seal,
+            },
+        )
         _remember(_status, run_id, {"state": "completed", "documents": result.documents})
         await bus.publish(run_id, "run.completed", {
             "posted": len(result.posted), "quarantined": len(result.quarantined),
             "links": len(result.links), "total_posted_amount": str(result.total_posted_amount),
             "documents": result.documents, "duration_ms": result.duration_ms,
             "audit_seal": result.audit_seal,
+            "workspace_mode": result.workspace_mode,
             "clusters": [c.model_dump(mode="json") for c in result.clusters],
             "audit_dossier": result.audit_dossier,
+            "investigations": [i.model_dump(mode="json") for i in result.investigations],
         })
         log.info("run %s done · %d posted %d quarantined %d links (%dms)",
                  run_id, len(result.posted), len(result.quarantined), len(result.links), result.duration_ms)
@@ -472,6 +493,20 @@ async def get_clusters(run_id: str) -> dict:
     return {"clusters": [c.model_dump(mode="json") for c in result.clusters]}
 
 
+def _parse_dynamic_line_items(text: str) -> list[tuple[str, str]]:
+    """Extract (description, amount) line items from any text invoice/receipt."""
+    import re
+    out: list[tuple[str, str]] = []
+    for raw_ln in text.splitlines():
+        ln = raw_ln.strip()
+        if not ln or re.search(r"^(?:sub\s*total|total|grand total|tax|gst|cgst|sgst|igst)\b", ln, re.I):
+            continue
+        m = re.search(r"^(?P<desc>.+?)\s{2,}₹?\s*(?P<amt>[\d,]+\.\d{2})\s*$", raw_ln.rstrip())
+        if m:
+            out.append((m.group("desc").strip(), m.group("amt").strip()))
+    return out
+
+
 def extract_line_items_comparison(primary_text: str, counterpart_text: str, root_cause: str) -> list[dict]:
     combined = (primary_text + "\n" + counterpart_text).lower()
     if "ultrabook" in combined or "8841" in combined or "docking" in combined or "grn-2026-0320" in combined:
@@ -497,39 +532,34 @@ def extract_line_items_comparison(primary_text: str, counterpart_text: str, root
                 "status": "MATCHED_CLEARED",
             },
         ]
-    elif "cappuccino" in combined or "brew" in combined:
-        return [
-            {
-                "line_no": 1,
-                "sku_description": "Cappuccino (Single Origin)",
+
+    # Dynamic line-item extraction for any uploaded receipt/invoice
+    p_items = _parse_dynamic_line_items(primary_text)
+    if p_items:
+        rows = []
+        for idx, (desc, amt) in enumerate(p_items, start=1):
+            rows.append({
+                "line_no": idx,
+                "sku_description": desc,
                 "ordered_qty": "1 item",
                 "received_qty": "1 item",
                 "billed_qty": "1 item",
-                "unit_price": "₹220.00",
+                "unit_price": f"₹{amt}",
                 "line_variance": "₹0.00",
                 "status": "MATCHED_CLEARED",
-            },
-            {
-                "line_no": 2,
-                "sku_description": "Almond Croissant",
-                "ordered_qty": "1 item",
-                "received_qty": "1 item",
-                "billed_qty": "1 item",
-                "unit_price": "₹230.00",
-                "line_variance": "₹0.00",
-                "status": "MATCHED_CLEARED",
-            },
-            {
-                "line_no": 3,
-                "sku_description": "Unrecorded Platform Delivery / Tip Surcharge",
+            })
+        if "fee" in root_cause.lower() or "brew" in combined:
+            rows.append({
+                "line_no": len(rows) + 1,
+                "sku_description": "Unrecorded Platform / Surcharge Variance",
                 "ordered_qty": "—",
                 "received_qty": "—",
                 "billed_qty": "1 charge",
-                "unit_price": "₹90.00",
-                "line_variance": "₹90.00 fee",
+                "unit_price": "Variance Δ",
+                "line_variance": "Flagged variance",
                 "status": "UNRECORDED_FEE",
-            },
-        ]
+            })
+        return rows
     return []
 
 
@@ -745,6 +775,18 @@ async def resolve_quarantine_item(run_id: str, txn_id: str, body: ResolveRequest
     result.categories_summary = build_categories_summary(result.posted)
     _remember(_results, run_id, result)
     _save_run_to_disk(run_id, result)
+    append_audit_event(
+        run_id,
+        actor="HITL_Controller",
+        action=f"quarantine_{body.action}",
+        target_id=txn.id,
+        detail={
+            "merchant": txn.merchant,
+            "amount": str(txn.amount),
+            "fee_amount": body.fee_amount,
+            "total_posted_amount": str(result.total_posted_amount),
+        },
+    )
 
     # Active Learning: Persist resolution pattern into Vendor Memory Store
     from .vendor_memory import learn_from_resolution
@@ -773,6 +815,18 @@ async def resolve_quarantine_item(run_id: str, txn_id: str, body: ResolveRequest
         "balancing_entry": fee_txn.model_dump(mode="json") if fee_txn else None,
         "learned_rule": learned_rule.model_dump(mode="json") if learned_rule else None,
     }
+
+
+@app.get("/runs")
+async def list_persisted_runs(limit: int = 25) -> dict:
+    """List durable reconciliation runs persisted in SQLite."""
+    return {"runs": list_runs(limit=max(1, min(limit, 100)))}
+
+
+@app.get("/runs/{run_id}/audit-log")
+async def get_run_audit_log(run_id: str) -> dict:
+    """Return immutable SOX/HITL audit events for a reconciliation run."""
+    return {"run_id": run_id, "events": get_audit_events(run_id)}
 
 
 @app.get("/vendor-rules")

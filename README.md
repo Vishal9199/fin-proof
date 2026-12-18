@@ -15,7 +15,7 @@ _The LLM proposes; deterministic code disposes._
 [![Live Demo](https://img.shields.io/badge/live%20demo-online-brightgreen?logo=render&logoColor=white)](https://fin-proof.onrender.com)
 [![Demo video](https://img.shields.io/badge/demo-90s%20walkthrough-ff4438)](https://fin-proof.onrender.com/fin-proof-demo.webp)
 [![CI](https://github.com/Vishal9199/fin-proof/actions/workflows/ci.yml/badge.svg)](https://github.com/Vishal9199/fin-proof/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-95%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-97%20passing-brightgreen)
 ![Eval gates](https://img.shields.io/badge/eval%20gates-PASS-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.13-blue)
 ![Providers](https://img.shields.io/badge/models-Claude%20%C2%B7%20Gemini%20%C2%B7%20GPT%20%C2%B7%20Ollama%20Local%20%C2%B7%20Mock-7c3aed)
@@ -98,7 +98,7 @@ what real-world agentic AI looks like when it touches money:
 | **Principle** | The LLM proposes; deterministic code disposes — no number is POSTED unless it can be proven |
 | **Stack** | FastAPI · LangGraph · Pandera · RapidFuzz · Pydantic · vanilla-JS dashboard (no build) |
 | **Models** | Anthropic Claude · Google Gemini · OpenAI GPT · **Ollama Local (Air-Gapped)** · deterministic Mock — switchable live from the dashboard |
-| **Tests / evals** | `95` passing · `5` gated eval metrics (safety gate = quarantine recall ≥ 1.0) |
+| **Tests / evals** | `97` passing · `5` gated eval metrics (safety gate = quarantine recall ≥ 1.0) |
 | **AI UX** | AI Quarantine Advisor (inline resolution) · AI Ledger Chat (query chips + CSS bar charts) |
 | **Run anywhere** | Boots to mock mode: no API key, no network, deterministic every time |
 | **Deploy** | One image, one origin → deployed on Render (Cloud Run ready) |
@@ -159,7 +159,7 @@ uvicorn app.main:app --port 8000
 ```bash
 # Prove correctness without a server — deterministic, no API key:
 cd backend
-pytest -q                      # unit + end-to-end + provider + ReAct + eval gates (95 tests)
+pytest -q                      # unit + end-to-end + provider + ReAct + eval gates (97 tests)
 python -m evals.run            # the gated eval scorecard
 python -m scripts.run_local    # offline terminal demo of the full pipeline
 ```
@@ -219,7 +219,8 @@ fin-proof/
 │   │   ├── events.py      # event bus with per-run replay buffer (durable runs)
 │   │   ├── schemas.py     # Pydantic canonical models (the contract)
 │   │   ├── runtime.py     # control plane: live provider/key/model selection (plug-and-play)
-│   │   ├── privacy.py     # PII redaction at the egress boundary (text → live provider)
+│   │   ├── privacy.py     # PII redaction + always-on indirect prompt-injection firewall
+│   │   ├── store.py       # zero-dependency SQLite WAL durability (runs, audit log, rules)
 │   │   ├── vendor_memory.py # institutional active-learning rules from HITL resolutions
 │   │   ├── agents/        # ReAct ForensicInvestigator, DisputeRemediation & exact Decimal ALU tools
 │   │   ├── providers/     # uniform LLMProvider contract (text + vision/PDF attachments)

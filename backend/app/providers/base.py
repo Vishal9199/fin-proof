@@ -91,8 +91,9 @@ async def call_with_retries(
 
 # ── Prompts ───────────────────────────────────────────────────────────────────
 _EXTRACT_PROMPT = (
-    "Extract this receipt as JSON with keys merchant (string), "
-    "amount (number, the final total paid), date (YYYY-MM-DD). Return ONLY JSON.\n\n"
+    "Extract this financial document as JSON with keys merchant (string), "
+    "amount (number, the final total paid or billed), date (YYYY-MM-DD), "
+    "reference_no (string or null, e.g. PO-8841 or INV-992). Return ONLY JSON.\n\n"
 )
 _RECHECK_PROMPT = "Return only the final total amount as a number.\n\n"
 
@@ -161,12 +162,14 @@ class LLMProvider(ABC):
         second = to_decimal(re.sub(r"[^\d.]", "", r2.text) or "0")
         confidence = 0.97 if abs(first - second) <= Decimal("0.01") else 0.55
 
+        ref_raw = payload.get("reference_no")
         parsed = {
             "merchant": str(payload.get("merchant", "UNKNOWN")),
             "amount": first,
-            "txn_date": date.fromisoformat(payload["date"]) if payload.get("date") else date.today(),
+            "txn_date": parse_date_any(str(payload.get("date", ""))) or date.today(),
             "confidence": confidence, "method": "self_consistency",
             "total": first, "item_sum": second,
+            "reference_no": str(ref_raw).strip() if ref_raw else None,
         }
         return parsed, r1.input_tokens + r2.input_tokens, r1.output_tokens + r2.output_tokens, model
 

@@ -50,8 +50,8 @@ A proper calibration dataset would make the thresholds defensible.
 ### 3. Human review loop & interactive War Room
 In the initial prototype, the QUARANTINE lane only displayed flags without inline resolution controls. In subsequent iterations, we completed the full human-in-the-loop (HITL) control plane: inline **Approve / Reject** buttons, **✨ AI Suggest** actions, **Side-by-Side Evidence Diff Inspector**, **GST Section 34 Debit Notes**, and the **Autonomous Agent War Room** tab separating live AI swarm telemetry from financial ledger tables. If building again from scratch, I would prioritize the HITL resolution loop in v1 alongside extraction.
 
-### 4. Database-backed state
-Runs are kept in an in-process dictionary (with a temporary JSON file cache for run artifacts and vendor rules). A server restart clears active in-memory state. For a multi-replica production deployment, this would be replaced with Postgres (LangGraph's `PostgresSaver` checkpointer) and Redis Streams.
+### 4. Database-backed state (SQLite WAL now, Postgres at multi-replica scale)
+Runs, uploaded document previews, immutable HITL/agent audit events, and learned vendor rules are now persisted durably in SQLite WAL (`backend/app/store.py` -> `backend/data/finproof.db`) across single-node restarts (`GET /runs`, `GET /runs/{id}/audit-log`). For a multi-replica production deployment, swapping `store.py` to Postgres (and LangGraph's `PostgresSaver`) + Redis Streams enables horizontal scaling.
 
 ---
 
@@ -61,7 +61,7 @@ Runs are kept in an in-process dictionary (with a temporary JSON file cache for 
 |---|---|---|
 | Vision prompts are English-only | Non-English receipts may fail | Quarantined with `low_confidence` reason |
 | Amount confidence is heuristic (0.97/0.55) | May not calibrate on all document styles | Threshold configurable from dashboard |
-| In-memory run store | Lost on container restart | SSE replay buffer covers mid-run reconnects |
+| Single-node SQLite store | Local persistence only across replicas | Swap `store.py` to Postgres + Redis Streams for multi-replica |
 | Free Render tier sleeps after 15 min idle | ~30s cold start | Uptime monitor on `/health` keeps it warm |
 | Bank CSV schema self-heal is fuzzy-match only | Completely new headers may not be recovered | Rows quarantined with explicit reason |
 

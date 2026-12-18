@@ -83,6 +83,12 @@ def parse_date_any(raw: str) -> date | None:
     return None
 
 
+def extract_reference_no(text: str) -> str | None:
+    """Extract canonical PO/GRN/INV/REF identifier if present in document text."""
+    m = _REF_RE.search(text)
+    return m.group(1).strip() if m else None
+
+
 def parse_statement_text(text: str) -> list[dict]:
     """Deterministic statement-row extraction from a text-layer statement.
 
@@ -120,8 +126,7 @@ def parse_receipt_text(text: str) -> dict:
     else:
         merchant = lines[0].strip() if lines else "UNKNOWN"
 
-    ref_match = _REF_RE.search(text)
-    reference_no = ref_match.group(1).strip() if ref_match else None
+    reference_no = extract_reference_no(text)
 
     date_match = _DATE_RE.search(text)
     txn_date = date.fromisoformat(date_match.group(1)) if date_match else date.today()

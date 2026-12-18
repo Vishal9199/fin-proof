@@ -86,12 +86,21 @@ async def node_reconcile(state: GraphState) -> GraphState:
     return state
 
 
+_WORKSPACE_FRAMEWORKS: dict[str, str] = {
+    "enterprise_ap": "SOX Section 404 · Indian GST Sec 16(2) · 3-Way AP Match",
+    "bank_recon": "RBI Settlement Guidelines · ISO 20022 · ₹0.00 Tolerance",
+    "lending_underwrite": "Basel III · GSTR-2B Forensic Audit · Anti-Fraud",
+    "sme_personal": "Retail / SME Autonomous Reconciliation Standard",
+}
+
+
 def build_audit_dossier(
     run_id: str,
     posted: list[Transaction],
     quarantined: list[Transaction],
     clusters: list[ReconciliationCluster],
     audit_seal: str,
+    workspace_mode: str = "enterprise_ap",
 ) -> dict:
     import datetime
     total_posted = sum((t.amount for t in posted), Decimal("0"))
@@ -123,7 +132,8 @@ def build_audit_dossier(
         "certificate_id": f"REC-CERT-2026-{run_id[-8:].upper()}",
         "entity_name": "Acme Global Technologies Ltd.",
         "audit_period": "May 2026 / FY 2026-27",
-        "compliance_framework": "SOX Section 404 · Indian GST Sec 16(2) · ISO 20022",
+        "workspace_mode": workspace_mode,
+        "compliance_framework": _WORKSPACE_FRAMEWORKS.get(workspace_mode, _WORKSPACE_FRAMEWORKS["enterprise_ap"]),
         "issued_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "audit_seal_hash": audit_seal,
         "summary_schedule": {
@@ -165,7 +175,12 @@ async def node_post(state: GraphState) -> GraphState:
     audit_seal = hasher.hexdigest()[:32]
     state["audit_seal"] = audit_seal
     state["audit_dossier"] = build_audit_dossier(
-        run_id, posted, state.get("quarantined", []), state.get("clusters", []), audit_seal
+        run_id,
+        posted,
+        state.get("quarantined", []),
+        state.get("clusters", []),
+        audit_seal,
+        workspace_mode=state.get("workspace_mode", "enterprise_ap"),
     )
     return state
 
@@ -265,10 +280,16 @@ def build_graph():
 _GRAPH = build_graph()
 
 
-async def run_reconciliation(run_id: str, extractions: list, match_threshold: float) -> RunResult:
+async def run_reconciliation(
+    run_id: str,
+    extractions: list,
+    match_threshold: float,
+    workspace_mode: str = "enterprise_ap",
+) -> RunResult:
     final: GraphState = await _GRAPH.ainvoke({
         "run_id": run_id,
         "match_threshold": match_threshold,
+        "workspace_mode": workspace_mode,
         "extractions": extractions,
         "transactions": [],
         "quarantined": [],
